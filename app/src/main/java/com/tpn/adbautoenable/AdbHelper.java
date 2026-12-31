@@ -55,7 +55,7 @@ public class AdbHelper {
             Security.insertProviderAt(Conscrypt.newProvider(), 2);
 
             Log.i(TAG, "Security providers initialized successfully");
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.e(TAG, "Error setting up security providers", e);
         }
     }

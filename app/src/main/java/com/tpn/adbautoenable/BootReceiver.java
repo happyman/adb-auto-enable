@@ -28,7 +28,7 @@ public class BootReceiver extends BroadcastReceiver {
         serviceIntent.putExtra("boot_config", true);
         try {
             context.startForegroundService(serviceIntent);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             // Android refuses a foreground service start that comes too late after the boot broadcast.
             Log.e(TAG, "Could not start the service from the boot broadcast", e);
         }

@@ -189,11 +189,15 @@ public class MainActivity extends Activity {
     private void applyServiceState() {
         boolean webServerEnabled = prefs.getBoolean(KEY_WEB_SERVER_ENABLED, true);
         Intent serviceIntent = new Intent(this, AdbConfigService.class);
-        if (webServerEnabled || EsphomeSettings.isEnabled(prefs)) {
-            serviceIntent.putExtra("boot_config", false);
-            startForegroundService(serviceIntent);
-        } else {
-            stopService(serviceIntent);
+        try {
+            if (webServerEnabled || EsphomeSettings.isEnabled(prefs)) {
+                serviceIntent.putExtra("boot_config", false);
+                startForegroundService(serviceIntent);
+            } else {
+                stopService(serviceIntent);
+            }
+        } catch (Throwable e) {
+            android.util.Log.e("ADBAutoEnable", "Could not start service", e);
         }
     }
 

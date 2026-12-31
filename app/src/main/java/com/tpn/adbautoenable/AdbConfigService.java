@@ -34,8 +34,8 @@ public class AdbConfigService extends Service {
     private static final String KEY_TARGET_PORT = "target_port";
     private static final String KEY_SWITCH_PORT_ENABLED = "switch_port_enabled";
     private static final int INITIAL_BOOT_DELAY_SECONDS = 30;
-    private static final int MAX_RETRY_ATTEMPTS = 3;
-    private static final int RETRY_DELAY_SECONDS = 10;
+    private static final int MAX_RETRY_ATTEMPTS = 5;
+    private static final int RETRY_DELAY_SECONDS = 20;
     private static final int WEB_SERVER_PORT = 9093;
     private static final long TARGET_PORT_VERIFY_TIMEOUT_MS = 15000;
     private static final long WIRELESS_DEBUGGING_VERIFY_DELAY_MS = 3000;
@@ -111,7 +111,7 @@ public class AdbConfigService extends Service {
             } else {
                 Log.i(TAG, "Web server is disabled by user preference");
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.e(TAG, "Error in onCreate", e);
         }
     }
@@ -222,7 +222,7 @@ public class AdbConfigService extends Service {
                 esphomeHost = new EsphomeHost(this, getPrefs());
             }
             esphomeHost.sync();
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.e(TAG, "Error in onStartCommand", e);
         }
 
@@ -353,7 +353,7 @@ public class AdbConfigService extends Service {
             } catch (IOException e) {
                 Log.e(TAG, "Failed to start web server", e);
                 started = null;
-            } catch (RuntimeException e) {
+            } catch (Throwable e) {
                 Log.e(TAG, "Web server start failed", e);
                 started = null;
             }
@@ -424,12 +424,12 @@ public class AdbConfigService extends Service {
             if (!success) {
                 lastAttemptReason = failureReason();
             }
-            if (!success && !SecureSettingsPolicy.retriesCanHelp(lastSecureSettingsAction)) {
-                // configureAdb() has already set the status and the notification.
-                Log.e(TAG, "Not retrying: " + SecureSettingsPolicy.STOP_STATUS);
-                setPortState(PortState.FAILED);
-                recordRun(lastAttemptReason);
-                return;
+            if (!success && !SecureSettingsPolicy.retriesCanHelp(lastSecureSettingsAction)
+                    && attempt < MAX_RETRY_ATTEMPTS) {
+                // Wireless debugging may still come up on a slow boot (unlock, network
+                // trust, OEM delays), so keep retrying instead of stopping at once.
+                Log.w(TAG, "Secure settings unavailable and wireless debugging off; "
+                        + "will retry in case it comes up");
             }
             if (!success) {
                 // A failed attempt does not mean the target port is closed: it may have been

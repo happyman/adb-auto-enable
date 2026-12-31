@@ -59,8 +59,8 @@ android {
 
     defaultConfig {
         applicationId = "com.tpn.adbautoenable"
-        minSdk = 34
-        targetSdk = 35
+        minSdk = 30
+        targetSdk = 30
 
         versionCode = resolvedVersionCode
         versionName = resolvedVersionName
