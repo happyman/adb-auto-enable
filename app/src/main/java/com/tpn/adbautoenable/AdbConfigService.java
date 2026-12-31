@@ -162,6 +162,7 @@ public class AdbConfigService extends Service {
             }
 
             ensureTclAutostartProtectionAsync();
+            ensureDialogAutoAllowEnabled();
             // Fix: Ensure wireless debugging is enabled on EVERY service start, not just boot events.
             enableWirelessDebuggingImmediately();
 
@@ -286,6 +287,42 @@ public class AdbConfigService extends Service {
                 }
             }
         }, "auto-configure-check").start();
+    }
+
+    /**
+     * Android 11-12L forgets "Always allow on this network" on every reboot, so
+     * the confirmation dialog blocks wireless debugging after each boot. If we
+     * hold WRITE_SECURE_SETTINGS, enable our accessibility service (which
+     * auto-accepts that dialog) by appending it to the enabled list, preserving
+     * any other services the user has enabled.
+     */
+    private void ensureDialogAutoAllowEnabled() {
+        try {
+            if (!getPrefs().getBoolean("auto_allow_dialog", true)) {
+                return;
+            }
+            if (checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+            String component = getPackageName() + "/"
+                    + AdbDialogAccessibilityService.class.getName();
+            String enabled = android.provider.Settings.Secure.getString(
+                    getContentResolver(),
+                    android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (enabled != null && enabled.contains(component)) {
+                return;
+            }
+            String updated = (enabled == null || enabled.isEmpty())
+                    ? component : enabled + ":" + component;
+            android.provider.Settings.Secure.putString(getContentResolver(),
+                    android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, updated);
+            android.provider.Settings.Secure.putInt(getContentResolver(),
+                    android.provider.Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+            Log.i(TAG, "Auto-allow: accessibility service enabled via secure settings");
+        } catch (Throwable e) {
+            Log.w(TAG, "Auto-allow: could not self-enable accessibility service", e);
+        }
     }
 
     private void ensureTclAutostartProtectionAsync() {

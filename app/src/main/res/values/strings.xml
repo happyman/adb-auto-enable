@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">Automatically ticks "Always allow on this network" and taps Allow on Android\'s wireless debugging confirmation dialog, which Android 11-12L shows again after every reboot.</string>
+</resources>
