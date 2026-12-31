@@ -328,6 +328,54 @@ Send tcpip:<target_port> command
 Success! (with 3 retry attempts if needed)
 ```
 
+## SDK 30 branch (Android 11+)
+
+The `sdk30` branch backports the app to Android 11+ (API 30): `minSdk`/`targetSdk`
+are 30, mDNS discovery uses a legacy `resolveService` path below API 34, boot
+configuration retries 5 times at 20-second intervals, and a delayed auto-check
+runs after any non-boot service start — if the target tcpip port is not
+answering (and the device is paired with port switching on), it runs the same
+configuration flow as the manual Switch button. This covers OEM builds that
+never deliver `BOOT_COMPLETED` to the app.
+
+GitHub Actions (`.github/workflows/build-apk.yml`) builds the APK on every push
+to `sdk30`, on manual dispatch, and on `v*-sdk30*` tags (a tag also creates a
+GitHub Release). Signing uses the `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`,
+`KEY_ALIAS`, and `KEY_PASSWORD` repository secrets; without them the workflow
+falls back to a debug APK (applicationId suffix `.debug`).
+
+### MIUI / HyperOS: allow autostart
+
+On Xiaomi devices (tested on a Redmi 10, MIUI 14.0.2), `BOOT_COMPLETED` is not
+delivered unless autostart is allowed, so after a reboot the port is not
+switched automatically. Allow it in Settings:
+
+- **Autostart**: Settings → Apps → Manage apps → ADB Auto-Enable → Autostart → on
+- **Battery saver**: same app page → Battery saver → No restrictions
+- **Lock in recents**: long-press the app card in Recents → Lock
+
+Autostart is a MIUI-specific AppOps op (`10008`, AUTO_START), so it can also be
+checked and set over adb:
+
+```sh
+# Check: "allow" means autostart is permitted
+adb shell cmd appops get com.tpn.adbautoenable 10008
+
+# Allow autostart and background running
+adb shell cmd appops set com.tpn.adbautoenable 10008 allow
+adb shell cmd appops set com.tpn.adbautoenable RUN_IN_BACKGROUND allow
+adb shell cmd appops set com.tpn.adbautoenable RUN_ANY_IN_BACKGROUND allow
+adb shell dumpsys deviceidle whitelist +com.tpn.adbautoenable
+adb shell am set-standby-bucket com.tpn.adbautoenable active
+```
+
+The op number is MIUI-private and may differ between versions; if the output
+looks wrong, toggle Autostart in Settings and diff
+`adb shell cmd appops get com.tpn.adbautoenable` before and after. To verify,
+reboot and check the log: `isBootConfigMode: true` means the boot broadcast was
+delivered; if it is still `false`, the auto-check (`Auto-check round 1` in the
+log) covers the missed broadcast as long as the service starts.
+
 ## Acknowledgments
 
 - Google, for forcing my hardware to update consequently creating this mess
