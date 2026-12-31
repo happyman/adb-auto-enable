@@ -47,6 +47,7 @@ public class AdbConfigService extends Service {
     private boolean webServerStarting = false;
     private boolean webServerDestroyed = false;
     private volatile boolean isConfiguring = false;
+    private volatile boolean autoCheckStarted = false;
     private ReconcileExecutor reconcileExecutor;
     // Home Assistant (ESPHome). Created on the first service start; does nothing while the feature is off.
     private EsphomeHost esphomeHost;
@@ -215,6 +216,15 @@ public class AdbConfigService extends Service {
                 }).start();
             }
 
+            if (!isBootConfigMode) {
+                // Some OEM builds (MIUI) never deliver BOOT_COMPLETED to this app, so the
+                // service can start after a reboot without boot_config and nothing would
+                // switch the port until the user presses Switch manually. Cover that:
+                // shortly after any service start, check the target port and run the
+                // same configuration retries if it is not answering.
+                scheduleAutoConfigureCheck();
+            }
+
             // Home Assistant (ESPHome): off by default. Off, this reads one boolean and nothing else
             // runs. On, the server starts on its own thread. It comes after the boot setup thread
             // has started, so nothing of it can run before the boot setup, and it cannot throw.
@@ -227,6 +237,55 @@ public class AdbConfigService extends Service {
         }
 
         return START_STICKY;
+    }
+
+    private void scheduleAutoConfigureCheck() {
+        if (autoCheckStarted) {
+            return;
+        }
+        autoCheckStarted = true;
+        new Thread(() -> {
+            // A few rounds over ~15 minutes: covers a slow boot where Wi-Fi, adbd, or
+            // the network-trust state only settles minutes after the service starts.
+            for (int round = 1; round <= 3; round++) {
+                try {
+                    Thread.sleep(round == 1 ? 45000 : 300000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (isConfiguring || !isPortSwitchEnabled() || !getPrefs().getBoolean("is_paired", false)) {
+                    continue;
+                }
+                int targetPort = getTargetPort();
+                String deviceIp = getDeviceIP();
+                if (isTcpPortOpen("127.0.0.1", targetPort)
+                        || (!deviceIp.equals("127.0.0.1") && isTcpPortOpen(deviceIp, targetPort))) {
+                    Log.i(TAG, "Auto-check round " + round + ": target port " + targetPort
+                            + " already answering, nothing to do");
+                    return;
+                }
+                if (!PortConfigGuard.SHARED.tryStart(SystemClock.elapsedRealtime())) {
+                    Log.i(TAG, "Auto-check round " + round + ": a port configuration is running, skipping");
+                    continue;
+                }
+                isConfiguring = true;
+                try {
+                    Log.i(TAG, "Auto-check round " + round + ": target port " + targetPort
+                            + " not answering, running configuration");
+                    updateStatus("Auto-check: configuring ADB port...");
+                    configureAdbWithRetries();
+                } catch (Throwable e) {
+                    Log.e(TAG, "Auto-check configuration failed", e);
+                } finally {
+                    isConfiguring = false;
+                    PortConfigGuard.SHARED.finish();
+                }
+                if (isTcpPortOpen("127.0.0.1", targetPort)) {
+                    return;
+                }
+            }
+        }, "auto-configure-check").start();
     }
 
     private void ensureTclAutostartProtectionAsync() {
