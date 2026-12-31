@@ -89,6 +89,11 @@ android {
         }
     }
 
+    lint {
+        // Sideloaded build targeting API 30 on purpose; not distributed via Google Play.
+        disable += "ExpiredTargetSdkVersion"
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
