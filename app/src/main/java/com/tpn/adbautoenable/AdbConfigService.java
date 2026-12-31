@@ -303,6 +303,7 @@ public class AdbConfigService extends Service {
             }
             if (checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                Log.w(TAG, "Auto-allow: WRITE_SECURE_SETTINGS not granted, cannot self-enable accessibility service; enable it manually in Settings > Accessibility");
                 return;
             }
             String component = getPackageName() + "/"
@@ -311,6 +312,7 @@ public class AdbConfigService extends Service {
                     getContentResolver(),
                     android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
             if (enabled != null && enabled.contains(component)) {
+                Log.i(TAG, "Auto-allow: accessibility service already in enabled list");
                 return;
             }
             String updated = (enabled == null || enabled.isEmpty())

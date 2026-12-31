@@ -344,6 +344,19 @@ GitHub Release). Signing uses the `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`,
 `KEY_ALIAS`, and `KEY_PASSWORD` repository secrets; without them the workflow
 falls back to a debug APK (applicationId suffix `.debug`).
 
+### Android 11-12L: "Always allow on this network" forgotten on reboot
+
+Android 11, 12, and 12L forget the per-network wireless-debugging approval on
+every reboot (an AOSP `adb_temp_keys.xml` parsing bug, fixed in Android 13), so
+the confirmation dialog blocks wireless debugging after each boot. This branch
+works around it with an accessibility service
+(`AdbDialogAccessibilityService`) that detects that specific dialog, ticks
+"Always allow on this network", and taps Allow. A new network (BSSID) must be
+allowed manually once; it is then remembered and auto-allowed on later boots,
+while unfamiliar networks are never auto-allowed. The service self-enables via
+`WRITE_SECURE_SETTINGS` (appending to `enabled_accessibility_services`).
+Verified on a Samsung S10 and an Oppo Reno 2.
+
 ### MIUI / HyperOS: allow autostart
 
 On Xiaomi devices (tested on a Redmi 10, MIUI 14.0.2), `BOOT_COMPLETED` is not

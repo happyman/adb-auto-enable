@@ -10,8 +10,12 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Auto-accepts Android's "Allow wireless debugging on this network?" dialog.
@@ -30,8 +34,33 @@ public class AdbDialogAccessibilityService extends AccessibilityService {
     private static final String TAG = "ADBAutoEnable";
     private static final long DEBOUNCE_MS = 3000;
 
+    private static final Pattern MAC_PATTERN =
+            Pattern.compile("(?i)\\b[0-9a-f]{2}(?::[0-9a-f]{2}){5}\\b");
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long lastActionAt = 0;
+    private final Runnable scanLoop = new Runnable() {
+        @Override
+        public void run() {
+            scanCurrentWindow("periodic");
+            handler.postDelayed(this, 2000);
+        }
+    };
+
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        Log.i(TAG, "Auto-allow: accessibility service connected");
+        handler.removeCallbacks(scanLoop);
+        handler.post(scanLoop);
+    }
+
+    @Override
+    public boolean onUnbind(android.content.Intent intent) {
+        handler.removeCallbacks(scanLoop);
+        Log.i(TAG, "Auto-allow: accessibility service unbound");
+        return super.onUnbind(intent);
+    }
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
@@ -43,6 +72,10 @@ public class AdbDialogAccessibilityService extends AccessibilityService {
                 && type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             return;
         }
+        scanCurrentWindow("event:" + event.getPackageName());
+    }
+
+    private void scanCurrentWindow(String source) {
         SharedPreferences prefs = NetworkUtils.getDeviceProtectedPrefs(this, "ADBAutoEnablePrefs");
         if (!prefs.getBoolean("auto_allow_dialog", true)) {
             return;
@@ -59,6 +92,7 @@ public class AdbDialogAccessibilityService extends AccessibilityService {
             List<AccessibilityNodeInfo> nodes = new ArrayList<>();
             collect(root, nodes);
             if (!isWirelessDebuggingDialog(nodes)) {
+                promotePendingIfAllowed(prefs);
                 return;
             }
             AccessibilityNodeInfo checkbox = findCheckbox(nodes);
@@ -68,9 +102,31 @@ public class AdbDialogAccessibilityService extends AccessibilityService {
                         + summarize(nodes));
                 return;
             }
+            String bssid = extractBssid(nodes);
+            Set<String> whitelist = prefs.getStringSet("auto_allow_bssids", null);
+            if (bssid == null || whitelist == null || !whitelist.contains(bssid)) {
+                // First sighting of this network: record it as trusted only
+                // after the user allows it manually once. We still log the
+                // dialog so a failed match is diagnosable.
+                if (bssid != null) {
+                    Set<String> pending = prefs.getStringSet("auto_allow_pending_bssids", null);
+                    Set<String> updated = pending == null
+                            ? new HashSet<>() : new HashSet<>(pending);
+                    if (updated.add(bssid)) {
+                        prefs.edit().putStringSet("auto_allow_pending_bssids", updated).apply();
+                        Log.i(TAG, "Auto-allow: new BSSID " + bssid
+                                + "; please tap Allow manually this once and it will be trusted for future boots. texts="
+                                + summarize(nodes));
+                    }
+                } else {
+                    Log.w(TAG, "Auto-allow: dialog seen but no BSSID in texts=" + summarize(nodes));
+                }
+                lastActionAt = now;
+                return;
+            }
             lastActionAt = now;
-            Log.i(TAG, "Auto-allow: wireless debugging dialog detected (package="
-                    + event.getPackageName() + "), texts=" + summarize(nodes));
+            Log.i(TAG, "Auto-allow: wireless debugging dialog detected (source="
+                    + source + ", bssid=" + bssid + "), texts=" + summarize(nodes));
             if (checkbox != null && !checkbox.isChecked()) {
                 boolean clicked = clickNode(checkbox);
                 Log.i(TAG, "Auto-allow: ticked 'Always allow' checkbox, click=" + clicked);
@@ -188,6 +244,36 @@ public class AdbDialogAccessibilityService extends AccessibilityService {
             current = current.getParent();
         }
         return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+    }
+
+    /** A pending BSSID becomes trusted once its dialog is gone and wireless
+     *  debugging is on, i.e. the user allowed that network manually. */
+    private void promotePendingIfAllowed(SharedPreferences prefs) {
+        Set<String> pending = prefs.getStringSet("auto_allow_pending_bssids", null);
+        if (pending == null || pending.isEmpty()) {
+            return;
+        }
+        int wifiEnabled = android.provider.Settings.Global.getInt(
+                getContentResolver(), "adb_wifi_enabled", 0);
+        if (wifiEnabled != 1) {
+            return;
+        }
+        Set<String> whitelist = prefs.getStringSet("auto_allow_bssids", null);
+        Set<String> updated = whitelist == null ? new HashSet<>() : new HashSet<>(whitelist);
+        updated.addAll(pending);
+        prefs.edit().putStringSet("auto_allow_bssids", updated)
+                .remove("auto_allow_pending_bssids").apply();
+        Log.i(TAG, "Auto-allow: trusted BSSIDs now " + updated);
+    }
+
+    private String extractBssid(List<AccessibilityNodeInfo> nodes) {
+        for (AccessibilityNodeInfo node : nodes) {
+            Matcher m = MAC_PATTERN.matcher(textOf(node));
+            if (m.find()) {
+                return m.group().toLowerCase(Locale.ROOT);
+            }
+        }
+        return null;
     }
 
     private String summarize(List<AccessibilityNodeInfo> nodes) {
